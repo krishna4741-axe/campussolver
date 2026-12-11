@@ -2,6 +2,7 @@
 <html>
 <head>
 <title>CampusSolver</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
 
 <style>
 * {
@@ -430,6 +431,55 @@ body {
   z-index: 999;
   display: none;
 }
+
+/* LOGIN / VERIFY (new) */
+.auth-box {
+  max-width: 420px;
+  margin: 0 auto;
+  background: white;
+  border-radius: 15px;
+  padding: 30px;
+  box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+}
+
+.auth-box label {
+  display: block;
+  color: #1e3a8a;
+  font-weight: bold;
+  font-size: 14px;
+  margin: 12px 0 6px;
+}
+
+.auth-box input {
+  width: 100%;
+  padding: 12px;
+  border: 2px solid #ddd;
+  border-radius: 10px;
+  font-size: 15px;
+}
+
+.auth-box input:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+
+.auth-box .submit-btn {
+  margin-top: 20px;
+}
+
+.auth-msg {
+  margin-top: 14px;
+  font-size: 14px;
+  min-height: 20px;
+  color: #666;
+}
+
+.auth-msg.error { color: #dc2626; }
+.auth-msg.ok { color: #059669; }
+
+.logout-btn {
+  float: right;
+}
 </style>
 </head>
 
@@ -461,6 +511,43 @@ body {
       <div class="block-icon">👤</div>
       User
     </div>
+  </div>
+</div>
+
+<!-- ADMIN LOGIN PAGE (new) -->
+<div id="page-admin-login" class="page">
+  <button class="back-btn" onclick="showPage('role-select')">← Back</button>
+  <div class="page-header">
+    <h2>👨‍💼 Admin Login</h2>
+    <p>Sign in to manage complaints</p>
+  </div>
+  <div class="auth-box">
+    <label for="adm-user">Username</label>
+    <input id="adm-user" autocomplete="username">
+    <label for="adm-pass">Password</label>
+    <input id="adm-pass" type="password" autocomplete="current-password">
+    <button class="submit-btn" onclick="adminLogin()">Login</button>
+    <div class="auth-msg" id="adm-msg"></div>
+  </div>
+</div>
+
+<!-- STUDENT EMAIL VERIFICATION PAGE (new) -->
+<div id="page-student-verify" class="page">
+  <button class="back-btn" onclick="showPage('role-select')">← Back</button>
+  <div class="page-header">
+    <h2>📧 Verify Your Email</h2>
+    <p>We will send a 6-digit code to confirm it is you</p>
+  </div>
+  <div class="auth-box">
+    <label for="stu-email">College email</label>
+    <input id="stu-email" type="email" placeholder="name@college.edu" autocomplete="email">
+    <button class="submit-btn" onclick="sendOtp()">Send Code</button>
+    <div id="otp-step" style="display:none">
+      <label for="stu-otp">Enter the 6-digit code</label>
+      <input id="stu-otp" inputmode="numeric" maxlength="6">
+      <button class="submit-btn" onclick="verifyOtp()">Verify</button>
+    </div>
+    <div class="auth-msg" id="stu-msg"></div>
   </div>
 </div>
 
@@ -541,6 +628,7 @@ body {
 <!-- ADMIN PAGE -->
 <div id="page-admin" class="page">
   <button class="back-btn" onclick="showPage('role-select')">← Back</button>
+  <button class="back-btn logout-btn" onclick="adminLogout()">Logout</button>
   <div class="page-header">
     <h2>👨‍💼 Admin Dashboard</h2>
     <p>View and manage all complaints</p>
@@ -569,6 +657,13 @@ body {
 </div>
 
 <script>
+// ---------- Backend settings ----------
+// Spring Boot server. If it cannot be reached, the page runs in demo mode.
+const API = "http://localhost:8080/api/auth";
+let adminToken = null;      // set after a successful admin login
+let verifiedEmail = null;   // set after a successful email verification
+let demoOtp = null;         // only used in demo mode
+
 // Data Storage
 let complaints = [];
 let selectedProblems = {
@@ -617,14 +712,96 @@ const problemData = {
   ]
 };
 
-// Show Page Function
+// Show Page Function (admin and user pages are now guarded)
 function showPage(pageId) {
+  if (pageId === 'admin' && !adminToken) pageId = 'admin-login';
+  if (pageId === 'user-category' && !verifiedEmail) pageId = 'student-verify';
+
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.getElementById('page-' + pageId).classList.add('active');
   
   if (pageId === 'admin') {
     renderAdminComplaints();
   }
+}
+
+// ---------- Admin login ----------
+function setMsg(id, text, type) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  el.className = 'auth-msg ' + (type || '');
+}
+
+async function post(path, body) {
+  const r = await fetch(API + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await r.json().catch(() => ({}));
+  return { ok: r.ok, data };
+}
+
+async function adminLogin() {
+  const username = document.getElementById('adm-user').value.trim();
+  const password = document.getElementById('adm-pass').value;
+  if (!username || !password) return setMsg('adm-msg', 'Enter your username and password.', 'error');
+  try {
+    const res = await post('/admin-login', { username, password });
+    if (!res.ok) return setMsg('adm-msg', res.data.message || 'Wrong username or password.', 'error');
+    adminToken = res.data.token;
+  } catch (e) {
+    // Demo mode: server not running. Demo login is admin / admin123.
+    if (username !== 'admin' || password !== 'admin123') {
+      return setMsg('adm-msg', 'Server not found (demo mode). Use admin / admin123.', 'error');
+    }
+    adminToken = 'demo';
+  }
+  document.getElementById('adm-pass').value = '';
+  setMsg('adm-msg', '');
+  showPage('admin');
+}
+
+function adminLogout() {
+  adminToken = null;
+  showPage('role-select');
+}
+
+// ---------- Student email verification ----------
+async function sendOtp() {
+  const email = document.getElementById('stu-email').value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setMsg('stu-msg', 'Enter a valid email address.', 'error');
+  try {
+    const res = await post('/send-otp', { email });
+    if (!res.ok) return setMsg('stu-msg', res.data.message || 'Could not send the code.', 'error');
+    demoOtp = null;
+    setMsg('stu-msg', 'Code sent. Check your inbox (it expires in 5 minutes).', 'ok');
+  } catch (e) {
+    // Demo mode: no server, so no email can be sent. Show the code here instead.
+    demoOtp = String(Math.floor(100000 + Math.random() * 900000));
+    setMsg('stu-msg', 'Demo mode: no email is sent. Your code is ' + demoOtp, 'ok');
+  }
+  document.getElementById('otp-step').style.display = 'block';
+}
+
+async function verifyOtp() {
+  const email = document.getElementById('stu-email').value.trim().toLowerCase();
+  const otp = document.getElementById('stu-otp').value.trim();
+  if (!/^\d{6}$/.test(otp)) return setMsg('stu-msg', 'The code has 6 digits.', 'error');
+  if (demoOtp) {
+    if (otp !== demoOtp) return setMsg('stu-msg', 'That code is not correct.', 'error');
+  } else {
+    try {
+      const res = await post('/verify-otp', { email, otp });
+      if (!res.ok) return setMsg('stu-msg', res.data.message || 'That code is not correct.', 'error');
+    } catch (e) {
+      return setMsg('stu-msg', 'Could not reach the server. Try again.', 'error');
+    }
+  }
+  verifiedEmail = email;
+  document.getElementById('stu-otp').value = '';
+  setMsg('stu-msg', '');
+  showPage('user-category');
 }
 
 // Open Complaint Page
@@ -645,9 +822,6 @@ function renderProblems(category) {
 function toggleProblem(category, problem, btn) {
   const index = selectedProblems[category].indexOf(problem);
   if (index > -1) {
-    selectedProblems[category].splice(index, 1);
-    btn.classList.remove('selected');
-  } else {
     selectedProblems[category].push(problem);
     btn.classList.add('selected');
   }
@@ -668,6 +842,7 @@ function submitComplaint(category) {
     category: category,
     issues: [...problems],
     description: desc,
+    email: verifiedEmail,
     status: 'Pending',
     date: new Date().toLocaleString()
   };
@@ -723,6 +898,7 @@ function renderAdminComplaints(filter = 'all') {
       </div>
       <div class="complaint-issue">${c.issues.length > 0 ? c.issues.join(', ') : 'Custom Issue'}</div>
       <div class="complaint-desc">${c.description || 'No additional description provided.'}</div>
+      ${c.email ? `<div class="complaint-date" style="margin-bottom:10px">✉️ ${c.email}</div>` : ''}
       <div class="complaint-footer">
         <span class="status-badge status-${c.status.toLowerCase()}">${getStatusIcon(c.status)} ${c.status}</span>
         <select class="status-select" onchange="updateStatus(${c.id}, this.value)">
